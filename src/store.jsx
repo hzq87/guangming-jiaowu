@@ -10,8 +10,8 @@ export const useApp = () => useContext(Ctx)
 const MODE_KEY = 'gm_mode'
 const CLOUD_KEY = 'gm_cloud_conf'
 
-// 生产构建固化的云端配置（.env.production）：存在时跳过欢迎页/试用模式，直达登录
-export const BAKED_CONF = import.meta.env.VITE_SUPABASE_URL
+// 生产构建同时配置项目地址和公开密钥时，跳过欢迎页并直达登录
+export const BAKED_CONF = import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
   ? { url: import.meta.env.VITE_SUPABASE_URL, anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY }
   : null
 
