@@ -18,9 +18,11 @@ export const BAKED_CONF = import.meta.env.VITE_SUPABASE_URL && import.meta.env.V
 export function AppProvider({ children }) {
   const [phase, setPhase] = useState('boot') // boot | setup | login | ready | error
   const [bootError, setBootError] = useState('')
-  const [mode, setMode] = useState(() => localStorage.getItem(MODE_KEY) || null)
+  const [mode, setMode] = useState(() => BAKED_CONF ? 'cloud' : localStorage.getItem(MODE_KEY) || null)
+  const [bootRevision, setBootRevision] = useState(0)
   const [db, setDb] = useState(null)
   const [user, setUser] = useState(null)
+  const [role, setRole] = useState(null)
   const [toasts, setToasts] = useState([])
   const [confirmState, setConfirmState] = useState(null)
   const bootedRef = useRef(false)
@@ -47,7 +49,7 @@ export function AppProvider({ children }) {
     } catch {
       return null
     }
-  }, [])
+  }, [bootRevision])
 
   // —— 启动 ——
   const loadAll = useCallback(async () => {
@@ -70,33 +72,29 @@ export function AppProvider({ children }) {
     bootedRef.current = true
     ;(async () => {
       try {
-        if (BAKED_CONF) {
-          // 生产部署：永远走云端，未登录则进登录页
-          const api = initApi('cloud', BAKED_CONF)
-          const session = await api.getSession()
-          if (!session?.user) {
-            setPhase('login')
-            return
-          }
-          setUser(session.user)
-          await loadAll()
-          setPhase('ready')
-          return
-        }
-        if (!mode) {
+        const currentMode = BAKED_CONF ? 'cloud' : mode
+        if (!currentMode) {
           setPhase('setup')
           return
         }
-        const api = initApi(mode, cloudConf)
-        if (mode === 'cloud') {
+        const api = initApi(currentMode, BAKED_CONF || cloudConf)
+        if (currentMode === 'cloud') {
           const session = await api.getSession()
           if (!session?.user) {
             setPhase('login')
             return
           }
           setUser(session.user)
+          const currentRole = await api.getRole()
+          setRole(currentRole)
+          if (currentRole !== 'admin') {
+            setDb(null)
+            setPhase(currentRole === 'teacher' ? 'ready' : 'no-access')
+            return
+          }
         } else {
           setUser({ email: 'local' })
+          setRole('admin')
           // 本地模式空库 → 灌入示例数据
           const data = await api.fetchAll()
           if (data.students.length === 0) await seedDemo(api)
@@ -108,7 +106,7 @@ export function AppProvider({ children }) {
         setPhase('error')
       }
     })()
-  }, [mode, cloudConf, loadAll])
+  }, [mode, cloudConf, loadAll, bootRevision])
 
   // —— 切换模式 ——
   const chooseMode = useCallback(async (m, conf) => {
@@ -117,6 +115,7 @@ export function AppProvider({ children }) {
     else localStorage.removeItem(CLOUD_KEY)
     setMode(m)
     bootedRef.current = false
+    setBootRevision((revision) => revision + 1)
     setPhase('boot')
     setBootError('')
   }, [])
@@ -133,6 +132,8 @@ export function AppProvider({ children }) {
     const api = getApi()
     await api.signOut?.()
     setUser(null)
+    setRole(null)
+    setDb(null)
     setPhase('login')
   }, [])
 
@@ -239,6 +240,7 @@ export function AppProvider({ children }) {
       const hoursChanged = stored && session.hours != null && Number(session.hours) !== Number(stored.hours)
       await api.saveAttendanceBatch({
         sessionId: session.id,
+        expectedVersion: stored?.attendanceVersion,
         sessionPatch: {
           ...(complete ? { status: 'completed' } : {}),
           ...(hoursChanged ? { hours: session.hours } : {}),
@@ -257,7 +259,8 @@ export function AppProvider({ children }) {
       const api = getApi()
       const prevRows = db.attendance.filter((a) => a.sessionId === sessionId)
       const { deltas } = computeAttendanceReset(prevRows)
-      await api.resetAttendance({ sessionId, deltas })
+      const expectedVersion = db.sessions.find((s) => s.id === sessionId)?.attendanceVersion
+      await api.resetAttendance({ sessionId, deltas, expectedVersion })
       await refresh()
     },
     [db, refresh]
@@ -331,6 +334,7 @@ export function AppProvider({ children }) {
     bakedConf: BAKED_CONF,
     db,
     user,
+    role,
     settings: db?.settings || DEFAULT_SETTINGS,
     ...derived,
     toast,

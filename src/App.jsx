@@ -12,6 +12,8 @@ import Stats from './pages/Stats'
 import SettingsPage from './pages/Settings'
 import Setup from './pages/Setup'
 import Login from './pages/Login'
+import AdminTeachers from './pages/AdminTeachers'
+import TeacherPortal from './pages/TeacherPortal'
 import { Button, Card, Modal, cn, Spinner } from './ui'
 
 function GlobalOverlays() {
@@ -118,7 +120,7 @@ function BackupReminder() {
 }
 
 export default function App() {
-  const { phase, bootError } = useApp()
+  const { phase, bootError, role, mode, signOut, toast } = useApp()
 
   if (phase === 'boot') {
     return (
@@ -130,20 +132,23 @@ export default function App() {
   }
   if (phase === 'setup') return <Setup />
   if (phase === 'login') return <Login />
-  if (phase === 'error') {
+  if (phase === 'error' || phase === 'no-access') {
     return (
       <div className="flex h-full items-center justify-center p-6">
         <Card className="max-w-md p-8 text-center">
           <AlertTriangle size={40} className="mx-auto mb-3 text-amber-500" />
-          <div className="font-semibold">启动出错了</div>
+          <div className="font-semibold">{phase === 'no-access' ? '该账号未分配权限或已停用' : '启动出错了'}</div>
           <div className="mt-2 break-all text-sm text-slate-500">{bootError}</div>
           <Button className="mt-5" onClick={() => location.reload()}>
             <RefreshCcw size={16} /> 重试
           </Button>
+          {mode === 'cloud' && <Button variant="outline" className="ml-2 mt-5" onClick={() => signOut().catch((error) => toast(error.message, 'error'))}>退出登录</Button>}
         </Card>
       </div>
     )
   }
+
+  if (role === 'teacher') return <><TeacherPortal /><GlobalOverlays /></>
 
   return (
     <>
@@ -156,6 +161,7 @@ export default function App() {
         <Route path="/records" element={<Records />} />
         <Route path="/stats" element={<Stats />} />
         <Route path="/settings" element={<SettingsPage />} />
+        {mode === 'cloud' && <Route path="/teachers" element={<AdminTeachers />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <GlobalOverlays />

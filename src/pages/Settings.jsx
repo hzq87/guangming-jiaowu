@@ -153,6 +153,7 @@ export default function Settings() {
   return (
     <Layout title="设置">
       <h1 className="mb-4 text-2xl font-bold tracking-tight">设置</h1>
+      {mode === 'cloud' && <Button variant="outline" className="mb-4" onClick={() => nav('/teachers')}>老师与班级</Button>}
 
       <div className="grid gap-4 md:grid-cols-2">
         {/* 基础 */}

@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
 import {
-  Bot,
   Cloud,
   HardDrive,
   ArrowRight,
@@ -11,8 +10,8 @@ import {
   Loader2,
 } from 'lucide-react'
 import { useApp } from '../store'
-import { SCHEMA_SQL } from '../lib/schema'
-import { testCloudConnection, checkSchema, initApi } from '../api'
+import { buildSchemaSql } from '../lib/schema'
+import { testCloudConnection } from '../api'
 import { Button, Card, Field, Input, cn } from '../ui'
 import { Logo } from '../components/Layout'
 
@@ -92,17 +91,17 @@ export default function Setup() {
 function CloudWizard({ onBack, onDone }) {
   const [url, setUrl] = useState('')
   const [key, setKey] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [step, setStep] = useState(1) // 1 连接 2 建表 3 账号
+  const [adminUid, setAdminUid] = useState('')
+  const [step, setStep] = useState(1)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [copied, setCopied] = useState(false)
   const [sqlDone, setSqlDone] = useState(false)
+  const schemaSql = buildSchemaSql(adminUid)
 
   const copySql = async () => {
     try {
-      await navigator.clipboard.writeText(SCHEMA_SQL)
+      await navigator.clipboard.writeText(schemaSql)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -121,30 +120,9 @@ function CloudWizard({ onBack, onDone }) {
     setStep(2)
   }
 
-  const doSignUp = async () => {
-    setMsg('')
-    if (!email.trim() || !password || password.length < 6)
-      return setMsg('请填写邮箱和至少 6 位密码')
-    setBusy(true)
-    try {
-      // 初始化 API 以便检查建表情况
-      const conf = { url: url.trim(), anonKey: key.trim() }
-      localStorage.setItem('gm_cloud_conf', JSON.stringify(conf))
-      const api = initApi('cloud', conf)
-      const schema = await checkSchema(api.client)
-      if (!schema.ok) {
-        setBusy(false)
-        setMsg('数据表还没创建：请先完成第 2 步（在 Supabase SQL Editor 执行建表脚本）')
-        setStep(2)
-        return
-      }
-      await api.signUp(email.trim(), password)
-      setBusy(false)
-      onDone()
-    } catch (e) {
-      setBusy(false)
-      setMsg(e.message || String(e))
-    }
+  const openLogin = () => {
+    localStorage.setItem('gm_cloud_conf', JSON.stringify({ url: url.trim(), anonKey: key.trim() }))
+    onDone()
   }
 
   return (
@@ -155,7 +133,7 @@ function CloudWizard({ onBack, onDone }) {
         </button>
         <h2 className="font-bold">连接 Supabase 云端</h2>
         <div className="ml-auto flex gap-1.5">
-          {[1, 2, 3].map((n) => (
+          {[1, 2].map((n) => (
             <span
               key={n}
               className={cn('h-2 w-8 rounded-full transition-colors', step >= n ? 'bg-blue-500' : 'bg-slate-200')}
@@ -190,20 +168,21 @@ function CloudWizard({ onBack, onDone }) {
       {step === 2 && (
         <div className="space-y-4">
           <div className="rounded-xl bg-slate-50 p-3.5 text-[13px] leading-relaxed text-slate-600">
-            <b>1.</b> 点击下方按钮复制建表脚本。
+            <b>1.</b> 新项目在 <b>Authentication → Users</b> 创建并确认管理员账号，复制该账号的 UID。
             <br />
-            <b>2.</b> 回到 Supabase 项目 → 左侧 <b>SQL Editor</b> → New query → 粘贴 → 点 <b>Run</b>。
+            <b>2.</b> 填写 UID，复制并在 <b>SQL Editor</b> 执行。已完成角色迁移的项目可直接勾选下方确认框。
             <br />
             <b>3.</b> 显示 "Success" 后，勾选下方确认框。
           </div>
-          <Button variant="outline" className="w-full" onClick={copySql}>
+          <Field label="首位管理员账号 UID"><Input value={adminUid} onChange={(event) => setAdminUid(event.target.value)} /></Field>
+          <Button variant="outline" className="w-full" onClick={copySql} disabled={!schemaSql}>
             {copied ? <Check size={16} className="text-emerald-500" /> : <Copy size={16} />}
             {copied ? '已复制，去粘贴执行吧' : '复制建表脚本'}
           </Button>
           <details className="rounded-xl border border-slate-200">
             <summary className="cursor-pointer p-3 text-sm text-slate-500">查看脚本内容（也可从这里手动复制）</summary>
             <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all p-3 pt-0 text-[11px] leading-relaxed text-slate-500">
-              {SCHEMA_SQL}
+              {schemaSql || '填写管理员 UID 后生成安装脚本。'}
             </pre>
           </details>
           <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -211,28 +190,8 @@ function CloudWizard({ onBack, onDone }) {
             我已在 Supabase 执行完建表脚本
           </label>
           {msg && <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">{msg}</div>}
-          <Button size="lg" className="w-full" disabled={!sqlDone} onClick={() => setStep(3)}>
-            下一步：创建管理员账号 <ArrowRight size={16} />
-          </Button>
-        </div>
-      )}
-
-      {step === 3 && (
-        <div className="space-y-4">
-          <div className="rounded-xl bg-slate-50 p-3.5 text-[13px] leading-relaxed text-slate-600">
-            这是<b>你自己</b>的登录账号（只用在这套系统里）。建议到 Supabase 后台 <b>Authentication → Sign In / Providers</b>{' '}
-            关闭「Confirm email」，注册后即可直接登录。
-          </div>
-          <Field label="管理员邮箱">
-            <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" inputMode="email" />
-          </Field>
-          <Field label="密码（至少 6 位）">
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••" />
-          </Field>
-          {msg && <div className="rounded-xl bg-red-50 p-3 text-sm text-red-600">{msg}</div>}
-          <Button size="lg" className="w-full" onClick={doSignUp} disabled={busy}>
-            {busy ? <Loader2 size={18} className="animate-spin" /> : <Bot size={18} />}
-            创建账号并进入系统
+          <Button size="lg" className="w-full" disabled={!sqlDone} onClick={openLogin}>
+            打开登录页 <ArrowRight size={16} />
           </Button>
         </div>
       )}

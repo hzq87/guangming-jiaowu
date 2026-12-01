@@ -33,7 +33,11 @@ const TABLES = {
 
 export function createCloudApi({ url, anonKey }) {
   const sb = createClient(url, anonKey)
-  let rpcOk = null // null=未探测 / true=消课函数可用 / false=缺失（走兼容路径）
+  async function rpc(name, args) {
+    const { data, error } = await sb.rpc(name, args)
+    if (error) throw new Error(friendly(error))
+    return data
+  }
 
   async function all(table, order) {
     let q = sb.from(table).select('*')
@@ -51,15 +55,6 @@ export function createCloudApi({ url, anonKey }) {
     if (/Failed to fetch|Load failed|NetworkError|Network request failed/i.test(msg))
       return '网络连接失败：请求没能到达 Supabase 服务器（内地网络对它时通时不通，账号和数据不受影响）。请稍后重试，或切换网络（Wi-Fi ↔ 手机热点）再试，必要时临时开 VPN'
     return msg
-  }
-
-  // 数据库里还没创建消课函数（42883=undefined function / PGRST202=PostgREST 找不到 RPC）
-  function isMissingRpc(err) {
-    return (
-      err?.code === '42883' ||
-      err?.code === 'PGRST202' ||
-      /function .* does not exist|Could not find the function|schema cache/i.test(err?.message || '')
-    )
   }
 
   return {
@@ -90,8 +85,20 @@ export function createCloudApi({ url, anonKey }) {
       return data
     },
     async signOut() {
-      await sb.auth.signOut()
+      const { error } = await sb.auth.signOut()
+      if (error) throw new Error(friendly(error))
     },
+
+    getRole: () => rpc('gm_my_role'),
+    listTeachers: () => rpc('gm_list_teachers'),
+    saveTeacher: ({ user_id, display_name, active, group_ids }) =>
+      rpc('gm_save_teacher', { p_uid: user_id, p_name: display_name, p_active: active, p_groups: group_ids }),
+    listAssignedGroups: () => rpc('gm_teacher_groups'),
+    listTeacherSessions: ({ day = null, before = null, cursor = null }) =>
+      rpc('gm_teacher_sessions', { p_day: day, p_before: before, p_cursor: cursor }),
+    getTeacherSheet: (sessionId) => rpc('gm_teacher_sheet', { p_session: sessionId }),
+    submitTeacherAttendance: (sessionId, entries) =>
+      rpc('gm_submit_attendance', { p_session: sessionId, p_entries: entries }),
 
     async fetchAll() {
       const [students, courses, packages, groups, groupStudents, sessions, attendance, settingsRows] =
@@ -156,66 +163,12 @@ export function createCloudApi({ url, anonKey }) {
       )
     },
 
-    // —— 消课保存：优先走数据库函数（1 次往返 + 事务原子）；未建函数时自动回退并行路径 ——
-    async saveAttendanceBatch({ sessionId, sessionPatch, upserts, deltas }) {
+    async saveAttendanceBatch({ sessionId, sessionPatch, upserts, deltas, expectedVersion }) {
       const patch = sessionPatch && Object.keys(sessionPatch).length ? toRow(sessionPatch) : null
-      const payload = { sessionId, sessionPatch: patch, upserts: upserts.map(toRow), deltas: deltas || [] }
-      if (rpcOk !== false) {
-        const { error } = await sb.rpc('apply_attendance', { p: payload })
-        if (!error) {
-          rpcOk = true
-          return
-        }
-        if (!isMissingRpc(error)) throw new Error(friendly(error))
-        rpcOk = false // 本次会话内不再尝试，重载页面后自动重新探测
-      }
-      // 兼容路径：数据库尚未创建 apply_attendance 函数
-      if (patch) {
-        const { error } = await sb.from('sessions').update(patch).eq('id', sessionId)
-        if (error) throw new Error(friendly(error))
-      }
-      if (upserts.length) {
-        const { error } = await sb
-          .from('attendance')
-          .upsert(payload.upserts, { onConflict: 'session_id,student_id' })
-        if (error) throw new Error(friendly(error))
-      }
-      await Promise.all(
-        (deltas || []).map(async (d) => {
-          const { data, error } = await sb.from('packages').select('used_hours').eq('id', d.id).single()
-          if (error) throw new Error(friendly(error))
-          const next = Math.round(((Number(data.used_hours) || 0) + d.hours) * 100) / 100
-          const { error: e2 } = await sb.from('packages').update({ used_hours: next }).eq('id', d.id)
-          if (e2) throw new Error(friendly(e2))
-        })
-      )
+      await rpc('apply_attendance', { p: { sessionId, sessionPatch: patch, upserts: upserts.map(toRow), deltas, expectedVersion } })
     },
-    async resetAttendance({ sessionId, deltas }) {
-      if (rpcOk !== false) {
-        const { error } = await sb.rpc('reset_attendance', {
-          p: { sessionId, deltas: deltas || [] },
-        })
-        if (!error) {
-          rpcOk = true
-          return
-        }
-        if (!isMissingRpc(error)) throw new Error(friendly(error))
-        rpcOk = false
-      }
-      // 兼容路径
-      const { error } = await sb.from('attendance').delete().eq('session_id', sessionId)
-      if (error) throw new Error(friendly(error))
-      const { error: e2 } = await sb.from('sessions').update({ status: 'scheduled' }).eq('id', sessionId)
-      if (e2) throw new Error(friendly(e2))
-      await Promise.all(
-        (deltas || []).map(async (d) => {
-          const { data, error } = await sb.from('packages').select('used_hours').eq('id', d.id).single()
-          if (error) throw new Error(friendly(error))
-          const next = Math.round(((Number(data.used_hours) || 0) + d.hours) * 100) / 100
-          const { error: e3 } = await sb.from('packages').update({ used_hours: next }).eq('id', d.id)
-          if (e3) throw new Error(friendly(e3))
-        })
-      )
+    async resetAttendance({ sessionId, deltas, expectedVersion }) {
+      await rpc('reset_attendance', { p: { sessionId, deltas, expectedVersion } })
     },
 
     // —— 备份（云端：拉全量 → JSON；导入：合并式恢复） ——
@@ -252,7 +205,7 @@ export function createCloudApi({ url, anonKey }) {
 export async function testCloudConnection(url, anonKey) {
   try {
     const res = await fetch(`${url.replace(/\/+$/, '')}/auth/v1/health`, {
-      headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
+      headers: { apikey: anonKey },
     })
     if (!res.ok) return { ok: false, message: `连接失败（HTTP ${res.status}）：请检查地址和 anon key` }
     return { ok: true }

@@ -87,6 +87,9 @@ export default function Layout({ children, title }) {
                 </NavLink>
               )
             })}
+            {mode === 'cloud' && <NavLink to="/teachers" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium text-blue-700">
+              <Users size={19} /> 老师与班级
+            </NavLink>}
             <NavLink
               to="/settings"
               className={cn(

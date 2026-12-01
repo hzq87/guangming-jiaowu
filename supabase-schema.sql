@@ -1,6 +1,6 @@
 -- 光明教务 · Supabase 建表脚本
--- 用法：Supabase 控制台 → SQL Editor → 新建查询 → 粘贴本文件全部内容 → Run
--- （系统内「设置 → 连接云端」向导中也可复制同样的内容）
+-- 新项目先执行本文件，再执行 supabase/migrations/20261201_teacher_access.sql。
+-- 连接云端向导可复制已填入首位管理员 UID 的完整安装脚本。
 
 create extension if not exists "pgcrypto";
 
@@ -99,7 +99,7 @@ create table if not exists settings (
   value jsonb
 );
 
--- 行级安全：只有登录的管理员能读写
+-- 初始拒绝所有客户端数据访问。角色迁移会添加管理员策略及老师接口。
 alter table students enable row level security;
 alter table courses enable row level security;
 alter table packages enable row level security;
@@ -109,20 +109,10 @@ alter table sessions enable row level security;
 alter table attendance enable row level security;
 alter table settings enable row level security;
 
-create policy "auth_all_students" on students for all to authenticated using (true) with check (true);
-create policy "auth_all_courses" on courses for all to authenticated using (true) with check (true);
-create policy "auth_all_packages" on packages for all to authenticated using (true) with check (true);
-create policy "auth_all_groups" on class_groups for all to authenticated using (true) with check (true);
-create policy "auth_all_group_students" on class_group_students for all to authenticated using (true) with check (true);
-create policy "auth_all_sessions" on sessions for all to authenticated using (true) with check (true);
-create policy "auth_all_attendance" on attendance for all to authenticated using (true) with check (true);
-create policy "auth_all_settings" on settings for all to authenticated using (true) with check (true);
-
 -- ============================================================
 -- v1.4.3 消课加速函数：整个点名保存 / 撤销在数据库端一次完成
 -- （1 次网络往返 + 事务原子性，替代前端逐条往返）
--- 已有库无需重建：在 Supabase SQL Editor 单独执行本节即可。
--- 前端自动探测：函数存在即走此路径，不存在自动回退逐条执行。
+-- 角色迁移会将以下实现移入私有 schema，经管理员入口调用。
 -- ============================================================
 
 create or replace function apply_attendance(p jsonb)
